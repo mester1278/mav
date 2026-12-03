@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="hu" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MÁV Offline Radar</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body { background-color: #0f172a; color: #f8fafc; font-family: sans-serif; }
+        #map { height: 100%; width: 100%; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+        .leaflet-popup-content-wrapper { background: #1e293b; color: #f8fafc; }
+        .leaflet-popup-tip { background: #1e293b; }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+    <header class="bg-slate-900 border-b border-slate-800 px-6 py-3 flex items-center justify-between z-10">
+        <h1 class="text-xl font-bold text-sky-400">MÁV OFFLINE RADAR (.MBtiles)</h1>
+        <div class="text-sm text-slate-400">Aktív vonatok: <span id="train-count" class="text-white font-semibold">0</span></div>
+    </header>
+
+    <div class="flex-1 flex overflow-hidden">
+        <aside class="w-96 bg-slate-900 border-r border-slate-800 flex flex-col z-10">
+            <div class="p-4 border-b border-slate-800">
+                <input type="text" id="search-input" placeholder="Keresés..."
+                    class="w-full bg-slate-800 text-white px-4 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-sky-500 text-sm">
+            </div>
+            <div id="train-list" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
+        </aside>
+        <main class="flex-1 relative">
+            <div id="map"></div>
+        </main>
+    </div>
+
+    <script>
+        // Magyarország középpontja
+        const map = L.map('map').setView([47.1625, 19.5033], 8);
+
+        // ITT HÍVJUH BE A SAJÁT .MBTILES FÁJLODAT A PYTHONON KERESZTÜL!
+        L.tileLayer('/tile/{z}/{x}/{y}', {
+            maxZoom: 18,
+            minZoom: 6,
+            attribution: 'Offline Map'
+        }).addTo(map);
+
+        let markers = {};
+        let allTrains = [];
+
+        async function fetchTrains() {
+            try {
+                const res = await fetch('/api/trains');
+                const data = await res.json();
+                allTrains = data.trains;
+                document.getElementById('train-count').innerText = data.count;
+                renderUI();
+            } catch (err) { console.error(err); }
+        }
+
+        function renderUI() {
+            const query = document.getElementById('search-input').value.toLowerCase();
+            const listContainer = document.getElementById('train-list');
+            
+            const filtered = allTrains.filter(t => t.relation.toLowerCase().includes(query) || t.number.toLowerCase().includes(query));
+
+            listContainer.innerHTML = filtered.slice(0, 100).map(t => `
+                <div onclick="map.flyTo([${t.lat}, ${t.lon}], 12)" 
+                     class="p-3 rounded-lg bg-slate-800 hover:bg-slate-700 cursor-pointer flex justify-between items-center text-sm">
+                    <div>
+                        <div class="text-xs text-sky-400 font-mono">#${t.number}</div>
+                        <div class="font-medium">${t.relation}</div>
+                    </div>
+                    <span class="px-2 py-1 rounded text-xs font-bold ${t.delay <= 4 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}">
+                        ${t.delay > 0 ? '+' + t.delay + 'p' : 'Pontos'}
+                    </span>
+                </div>
+            `).join('');
+
+            const activeIds = new Set();
+            filtered.forEach(t => {
+                activeIds.add(t.number);
+                const color = t.delay <= 4 ? '#10b981' : '#ef4444';
+                if (markers[t.number]) {
+                    markers[t.number].setLatLng([t.lat, t.lon]);
+                } else {
+                    const marker = L.circleMarker([t.lat, t.lon], { radius: 6, fillColor: color, color: '#fff', weight: 1, fillOpacity: 0.9 }).addTo(map);
+                    marker.bindPopup(`<b>Vonat #${t.number}</b><br>${t.relation}<br>Késés: ${t.delay}p`);
+                    markers[t.number] = marker;
+                }
+            });
+
+            for (let id in markers) {
+                if (!activeIds.has(id)) { map.removeLayer(markers[id]); delete markers[id]; }
+            }
+        }
+
+        document.getElementById('search-input').addEventListener('input', renderUI);
+        fetchTrains();
+        setInterval(fetchTrains, 5000);
+    </script>
+</body>
+</html>
